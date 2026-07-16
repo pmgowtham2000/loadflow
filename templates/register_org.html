@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="panel" style="max-width:420px;margin:40px auto;">
+  <h2>Set up your organization</h2>
+  <p class="hint">This creates the org and its first <b>Admin</b> account. The Admin can then invite staff and define custom roles.</p>
+  {% if error %}<div class="error">{{ error }}</div>{% endif %}
+  <form method="post">
+    <div class="field">
+      <label>Organization type</label>
+      <select name="org_type" required>
+        <option value="broker">Broker</option>
+        <option value="carrier">Carrier</option>
+      </select>
+    </div>
+    <div class="field"><label>Organization name</label><input name="org_name" required></div>
+    <div class="field"><label>Your name (Admin)</label><input name="admin_name" required></div>
+    <div class="field"><label>Email</label><input name="email" type="email" required></div>
+    <div class="field"><label>Password</label><input name="password" type="password" required></div>
+    <button class="btn" type="submit" style="width:100%;">Create organization</button>
+  </form>
+</div>
+{% endblock %}

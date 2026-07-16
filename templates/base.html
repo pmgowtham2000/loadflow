@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{% block title %}LoadFlow{% endblock %}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark">&#9670;</span>
+    <span class="brand-name">Load<b>Flow</b></span>
+  </div>
+  {% if user %}
+  <div class="topbar-right">
+    <span class="who">{{ user.name }} <span class="tag">{{ user.account_type }}{{ ' · admin' if user.is_admin else '' }}</span></span>
+    <a href="{{ url_for('logout') }}" class="btn ghost small">Sign out</a>
+  </div>
+  {% endif %}
+</header>
+<main class="shell">
+{% block content %}{% endblock %}
+</main>
+</body>
+</html>

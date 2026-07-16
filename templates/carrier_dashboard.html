@@ -1,0 +1,222 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Carrier loads</h1>
+<p class="subtitle">{{ user.name }} &middot; permissions:
+  <span class="perm-list" style="display:inline-flex;">
+  {% for p in permissions %}<span class="perm-chip">{{ p }}</span>{% endfor %}
+  </span>
+</p>
+
+<div class="panel">
+  <div class="panel-head"><h2>Assigned loads</h2></div>
+  <table>
+    <thead><tr><th>ID</th><th>Route</th><th>Broker</th><th>Status</th><th></th></tr></thead>
+    <tbody id="loadRows"><tr><td colspan="5" class="empty">Loading…</td></tr></tbody>
+  </table>
+</div>
+
+{% if user.is_admin %}
+<div class="panel">
+  <div class="panel-head"><h2>Compliance record</h2></div>
+  <div class="error" id="compError" style="display:none;"></div>
+  <div class="grid cols-2">
+    <div class="field"><label>Insurance expiry</label><input id="comp_expiry" type="date"></div>
+    <div class="field"><label>MC/DOT authority status</label>
+      <select id="comp_status">
+        <option value="active">Active</option>
+        <option value="suspended">Suspended</option>
+        <option value="revoked">Revoked</option>
+      </select>
+    </div>
+    <div class="field"><label>Approved equipment (comma separated)</label><input id="comp_equipment" placeholder="Dry Van, Reefer, Flatbed"></div>
+    <div class="field"><label>Approved commodities (comma separated)</label><input id="comp_commodity" placeholder="General, Frozen, Hazmat"></div>
+  </div>
+  <button class="btn small" onclick="saveCompliance()">Save compliance record</button>
+</div>
+{% endif %}
+
+{% if 'staff.manage' in permissions %}
+<div class="panel">
+  <div class="panel-head"><h2>Roles &amp; staff</h2></div>
+  <div class="grid cols-2">
+    <div>
+      <h2 style="font-size:.95rem;">Custom roles</h2>
+      <div id="rolesList"></div>
+      <details style="margin-top:10px;"><summary style="cursor:pointer;font-size:.85rem;">+ New role</summary>
+        <div class="field" style="margin-top:10px;"><label>Role name</label><input id="newRoleName" placeholder="e.g. Driver"></div>
+        <div class="field"><label>Permissions</label><div id="rolePermChecks"></div></div>
+        <button class="btn small" onclick="createRole()">Create role</button>
+      </details>
+    </div>
+    <div>
+      <h2 style="font-size:.95rem;">Staff</h2>
+      <div id="staffList"></div>
+      <details style="margin-top:10px;"><summary style="cursor:pointer;font-size:.85rem;">+ Invite staff</summary>
+        <div class="field" style="margin-top:10px;"><label>Name</label><input id="newStaffName"></div>
+        <div class="field"><label>Email</label><input id="newStaffEmail" type="email"></div>
+        <div class="field"><label>Temporary password</label><input id="newStaffPassword" type="text" value="Welcome123!"></div>
+        <div class="field"><label>Role</label><select id="newStaffRole"></select></div>
+        <button class="btn small" onclick="inviteStaff()">Send invite</button>
+      </details>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+<div class="modal-bg" id="modalLoadDetail">
+  <div class="modal" style="width:640px;" id="loadDetailBody">Loading…</div>
+</div>
+
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+<script>
+const PERMS = {{ permissions | tojson }};
+const CATALOG = {{ catalog | tojson }};
+function has(p){ return PERMS.includes(p); }
+
+async function reloadLoads(){
+  const data = await api('/api/loads');
+  const rows = document.getElementById('loadRows');
+  rows.innerHTML = data.loads.length ? data.loads.map(l => `
+    <tr onclick="openLoadDetail(${l.id})" style="cursor:pointer;">
+      <td class="load-id">#${l.id}</td>
+      <td>${escapeHtml(l.origin)} &rarr; ${escapeHtml(l.destination)}</td>
+      <td>${escapeHtml(l.broker_org_name)}</td>
+      <td>${badgeForLoad(l)}</td>
+      <td><button class="btn small secondary">Open</button></td>
+    </tr>`).join('') : '<tr><td colspan="5" class="empty">No loads assigned to you yet.</td></tr>';
+}
+
+async function openLoadDetail(id){
+  openModal('modalLoadDetail');
+  const box = document.getElementById('loadDetailBody');
+  box.innerHTML = 'Loading…';
+  const {load} = await api(`/api/loads/${id}`);
+  let actions = '';
+
+  if ((load.status === 'Carrier Assigned' || load.status === 'Rate Confirmed') && has('load.update_status')) {
+    actions += `<button class="btn small danger" onclick="doDecline(${id})">Decline assignment</button> `;
+  }
+  if (load.status === 'Carrier Assigned') {
+    if (load.compliance_flag) {
+      actions += `<div class="alert-bar">Your org is flagged for this load: ${escapeHtml(load.compliance_reason||'')}. A broker Ops Lead must override before the rate can be confirmed.</div>`;
+    }
+    if (has('rate.confirm')) {
+      actions += `<div class="field"><label>Base rate (USD)</label><input id="rc_base" type="number" step="0.01"></div>
+        <div class="field"><label>Accessorials (name:amount, comma separated)</label><input id="rc_acc"></div>
+        <button class="btn small" ${load.compliance_flag ? 'disabled' : ''} onclick="doConfirmRate(${id})">Accept &amp; confirm rate</button>`;
+    }
+  }
+  if (load.status === 'Dispatched' && has('load.update_status')) {
+    actions += `<button class="btn small" onclick="doAdvance(${id}, 'In Transit')">Mark in transit</button>`;
+  }
+  if (load.status === 'In Transit' && has('load.update_status')) {
+    actions += `<button class="btn small" onclick="doAdvance(${id}, 'Delivered')">Mark delivered</button>`;
+  }
+  if (['Delivered','POD Verified','Invoiced/Closed'].includes(load.status) && has('pod.upload')) {
+    actions += `<div class="field"><label>Upload POD</label><input type="file" id="podFile"></div>
+      <button class="btn small" onclick="doUploadPod(${id})">Upload</button>`;
+  }
+
+  const rc = load.active_rate_confirmation;
+  box.innerHTML = `
+    <h2>Load #${load.id}: ${escapeHtml(load.origin)} &rarr; ${escapeHtml(load.destination)}</h2>
+    ${stepperHtml(load.status)}
+    <div class="grid cols-2">
+      <div><b>Broker:</b> ${escapeHtml(load.broker_org_name)}</div>
+      <div><b>Shipper:</b> ${escapeHtml(load.shipper_name)}</div>
+      <div><b>Equipment:</b> ${escapeHtml(load.equipment_type)}</div>
+      <div><b>Commodity:</b> ${escapeHtml(load.commodity)}</div>
+    </div>
+    ${rc ? `<p><b>Active rate confirmation v${rc.version}:</b> ${fmtMoney(rc.base_rate)} base + ${rc.accessorials.length} accessorial(s)</p>` : ''}
+    <div id="detailError" class="error" style="display:none;"></div>
+    <div style="margin:14px 0;">${actions || '<span class="hint">No actions available for you at this stage.</span>'}</div>
+    <div style="margin-top:14px;"><button class="btn ghost" style="border-color:var(--line);color:var(--ink);" onclick="closeModal('modalLoadDetail')">Close</button></div>
+  `;
+}
+
+function detailErr(msg){ const el=document.getElementById('detailError'); el.style.display='block'; el.textContent=msg; }
+
+async function doDecline(id){ try{ await api(`/api/loads/${id}/decline`,'POST',{}); closeModal('modalLoadDetail'); reloadLoads(); } catch(e){ detailErr(e.message); } }
+async function doConfirmRate(id){
+  const accRaw = document.getElementById('rc_acc').value;
+  const accessorials = accRaw.split(',').map(s=>s.trim()).filter(Boolean).map(pair=>{
+    const [name, amount] = pair.split(':').map(x=>x.trim());
+    return {name, amount: parseFloat(amount)||0};
+  });
+  try{ await api(`/api/loads/${id}/confirm_rate`,'POST',{base_rate: document.getElementById('rc_base').value, accessorials}); openLoadDetail(id); reloadLoads(); }
+  catch(e){ detailErr(e.message); }
+}
+async function doAdvance(id, to){ try{ await api(`/api/loads/${id}/advance`,'POST',{to_status: to}); openLoadDetail(id); reloadLoads(); } catch(e){ detailErr(e.message); } }
+async function doUploadPod(id){
+  const f = document.getElementById('podFile').files[0];
+  if(!f){ detailErr('choose a file first'); return; }
+  const fd = new FormData(); fd.append('file', f);
+  try{ await api(`/api/loads/${id}/pod`,'POST',fd,true); openLoadDetail(id); } catch(e){ detailErr(e.message); }
+}
+
+{% if user.is_admin %}
+async function loadCompliance(){
+  const {compliance} = await api('/api/compliance');
+  if(compliance){
+    document.getElementById('comp_expiry').value = compliance.insurance_expiry || '';
+    document.getElementById('comp_status').value = compliance.mc_dot_status;
+    document.getElementById('comp_equipment').value = compliance.approved_equipment.join(', ');
+    document.getElementById('comp_commodity').value = compliance.approved_commodities.join(', ');
+  }
+}
+async function saveCompliance(){
+  try{
+    await api('/api/compliance','POST',{
+      insurance_expiry: document.getElementById('comp_expiry').value,
+      mc_dot_status: document.getElementById('comp_status').value,
+      approved_equipment: document.getElementById('comp_equipment').value.split(',').map(s=>s.trim()).filter(Boolean),
+      approved_commodities: document.getElementById('comp_commodity').value.split(',').map(s=>s.trim()).filter(Boolean),
+    });
+  }catch(e){ const el=document.getElementById('compError'); el.style.display='block'; el.textContent=e.message; }
+}
+loadCompliance();
+{% endif %}
+
+// --- roles & staff admin (shared logic with broker dashboard) ---
+async function loadRoles(){
+  const data = await api('/api/roles');
+  document.getElementById('rolesList').innerHTML = data.roles.length ? data.roles.map(r=>`
+    <div style="padding:8px 0;border-bottom:1px solid var(--line);">
+      <b>${escapeHtml(r.name)}</b><br>
+      <span class="perm-list">${r.permissions.map(p=>`<span class="perm-chip">${p}</span>`).join(' ') || '<span class="hint">no permissions</span>'}</span>
+    </div>`).join('') : '<p class="empty">No custom roles yet.</p>';
+  document.getElementById('rolePermChecks').innerHTML = Object.entries(CATALOG).map(([k,v])=>`
+    <label style="text-transform:none;font-weight:400;display:flex;gap:6px;align-items:flex-start;margin-bottom:4px;">
+      <input type="checkbox" value="${k}" class="rolePermBox" style="width:auto;margin-top:3px;"> <span><span class="mono">${k}</span> — ${v}</span>
+    </label>`).join('');
+  const staffRoleSel = document.getElementById('newStaffRole');
+  if (staffRoleSel) staffRoleSel.innerHTML = '<option value="">— none —</option>' + data.roles.map(r=>`<option value="${r.id}">${escapeHtml(r.name)}</option>`).join('');
+}
+async function createRole(){
+  const perms = Array.from(document.querySelectorAll('.rolePermBox:checked')).map(c=>c.value);
+  await api('/api/roles','POST',{name: document.getElementById('newRoleName').value, permissions: perms});
+  document.getElementById('newRoleName').value='';
+  loadRoles();
+}
+async function loadStaff(){
+  const data = await api('/api/staff');
+  document.getElementById('staffList').innerHTML = data.staff.map(s=>`
+    <div style="padding:6px 0;border-bottom:1px solid var(--line);">
+      ${escapeHtml(s.name)} <span class="hint">${escapeHtml(s.email)}</span> —
+      ${s.is_admin ? '<span class="badge">Admin</span>' : `<span class="badge">${escapeHtml(s.role_name || 'no role')}</span>`}
+    </div>`).join('') || '<p class="empty">Just you so far.</p>';
+}
+async function inviteStaff(){
+  await api('/api/staff','POST',{
+    name: document.getElementById('newStaffName').value,
+    email: document.getElementById('newStaffEmail').value,
+    password: document.getElementById('newStaffPassword').value,
+    role_id: document.getElementById('newStaffRole').value || null,
+  });
+  loadStaff();
+}
+
+reloadLoads();
+{% if 'staff.manage' in permissions %}loadRoles(); loadStaff();{% endif %}
+</script>
+{% endblock %}

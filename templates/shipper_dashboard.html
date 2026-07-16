@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Your shipments</h1>
+<p class="subtitle">{{ user.name }} &middot; you can see status and delivery confirmation for your own loads only.</p>
+
+<div id="loadCards"></div>
+
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+<script>
+async function reloadLoads(){
+  const data = await api('/api/loads');
+  const box = document.getElementById('loadCards');
+  if (!data.loads.length){ box.innerHTML = '<div class="panel empty">No shipments yet.</div>'; return; }
+  box.innerHTML = data.loads.map(l => `
+    <div class="panel">
+      <div class="panel-head">
+        <h2>#${l.id}: ${escapeHtml(l.origin)} &rarr; ${escapeHtml(l.destination)}</h2>
+        ${badgeForLoad(l)}
+      </div>
+      ${stepperHtml(l.status)}
+      <div class="grid cols-2">
+        <div><b>Broker:</b> ${escapeHtml(l.broker_org_name)}</div>
+        <div><b>Carrier:</b> ${escapeHtml(l.carrier_org_name || 'Not yet assigned')}</div>
+        <div><b>Equipment:</b> ${escapeHtml(l.equipment_type)}</div>
+        <div><b>Commodity:</b> ${escapeHtml(l.commodity)}</div>
+      </div>
+      ${l.status === 'POD Verified' || l.status === 'Invoiced/Closed' ? '<p class="badge ok" style="margin-top:10px;">Delivery confirmed &amp; proof of delivery on file</p>' : ''}
+    </div>
+  `).join('');
+}
+reloadLoads();
+</script>
+{% endblock %}

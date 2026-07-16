@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="landing">
+  <h1>Freight, tracked end to end.</h1>
+  <p class="subtitle">Post loads, assign compliant carriers, confirm rates, and track every shipment pickup to delivery.</p>
+  <div class="cta-row">
+    <a href="{{ url_for('register_org') }}" class="btn">Set up a Broker or Carrier org</a>
+    <a href="{{ url_for('register_shipper') }}" class="btn secondary">Register as a Shipper</a>
+    <a href="{{ url_for('login') }}" class="btn ghost" style="border-color:var(--line);color:var(--ink);">Sign in</a>
+  </div>
+</div>
+{% endblock %}

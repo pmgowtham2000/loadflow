@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="panel" style="max-width:380px;margin:40px auto;">
+  <h2>Register as a Shipper</h2>
+  <p class="hint">Shippers have a single account with no sub-roles &mdash; you'll only ever see your own loads.</p>
+  {% if error %}<div class="error">{{ error }}</div>{% endif %}
+  <form method="post">
+    <div class="field"><label>Name</label><input name="name" required></div>
+    <div class="field"><label>Email</label><input name="email" type="email" required></div>
+    <div class="field"><label>Password</label><input name="password" type="password" required></div>
+    <button class="btn" type="submit" style="width:100%;">Register</button>
+  </form>
+</div>
+{% endblock %}

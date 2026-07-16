@@ -1,0 +1,8 @@
+loadflow.db
+access.log
+*.pyc
+__pycache__/
+uploads/*
+*_cookies.txt
+server.log
+!uploads/.gitkeep
